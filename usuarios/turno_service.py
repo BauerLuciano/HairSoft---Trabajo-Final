@@ -529,6 +529,14 @@ class ReofertaAutomaticaService:
         return precio.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
 
     @staticmethod
+    def _calcular_saldo_a_favor(pagado_anterior, precio_oferta):
+        """Sobrante del pago anterior una vez cubierto el precio de la oferta."""
+        return max(
+            Decimal('0.00'),
+            Decimal(str(pagado_anterior or 0)) - Decimal(str(precio_oferta or 0)),
+        )
+
+    @staticmethod
     def procesar_reoferta(turno_cancelado):
         try:
             from .models import InteresTurnoLiberado
@@ -611,7 +619,7 @@ class ReofertaAutomaticaService:
             if turno_anterior:
                 pagado_anterior = turno_anterior.monto_total if turno_anterior.tipo_pago == 'TOTAL' else turno_anterior.monto_seña
             
-            saldo = max(Decimal('0.00'), pagado_anterior - precio_oferta)
+            saldo = ReofertaAutomaticaService._calcular_saldo_a_favor(pagado_anterior, precio_oferta)
             monto_final = max(Decimal('0.00'), precio_oferta - pagado_anterior)
 
             return {
@@ -650,7 +658,7 @@ class ReofertaAutomaticaService:
 
                 turno_target = Turno.objects.select_for_update().get(id=turno_liberado.id)
                 if turno_target.estado != 'CANCELADO':
-                    return False, "El turno ya fue tomado por otra persona."
+                    return False, "El turno ya fue tomado por otra persona.", Decimal('0.00')
 
                 cliente = interes_base.cliente
 
@@ -690,6 +698,7 @@ class ReofertaAutomaticaService:
                 precio_con_desc = ReofertaAutomaticaService._calcular_precio_oferta(total_bruto)
 
                 importe_aplicado = min(pagado_previo, precio_con_desc)
+                saldo_a_favor = ReofertaAutomaticaService._calcular_saldo_a_favor(pagado_previo, precio_con_desc)
                 tipo_pago = 'TOTAL' if pagado_previo >= precio_con_desc else 'SENA_50'
                 monto_seña = importe_aplicado
 
@@ -707,6 +716,7 @@ class ReofertaAutomaticaService:
                     entidad_pago=entidad,
                     monto_total=precio_con_desc,
                     monto_seña=monto_seña,
+                    saldo_a_favor=saldo_a_favor,
                     oferta_activa=True,
                     motivo_cancelacion="",
                     obs_cancelacion="Turno obtenido por canje",
@@ -723,6 +733,6 @@ class ReofertaAutomaticaService:
                     turno_liberado=turno_target, estado_oferta='enviada'
                 ).exclude(cliente=cliente).update(estado_oferta='expirada')
 
-                return True, "¡Turno confirmado con éxito!"
+                return True, "¡Turno confirmado con éxito!", saldo_a_favor
         except Exception as e:
-            return False, f"Error en canje: {str(e)}"
+            return False, f"Error en canje: {str(e)}", Decimal('0.00')

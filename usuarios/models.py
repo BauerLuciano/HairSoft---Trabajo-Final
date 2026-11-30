@@ -2,8 +2,9 @@
 from django.db import models, transaction
 from datetime import timedelta, datetime
 from django.conf import settings
-from django.core.validators import RegexValidator
+from django.core.validators import RegexValidator, MinValueValidator
 from django.core.exceptions import ValidationError
+from decimal import Decimal
 from django.core.mail import get_connection, EmailMessage
 from django.contrib.auth.models import AbstractBaseUser, BaseUserManager, PermissionsMixin
 from django.utils import timezone
@@ -268,7 +269,7 @@ class Producto(models.Model):
         # 2. Guardado físico en DB
         super().save(*args, **kwargs)
 
-        print(f"🔄 GUARDANDO: {self.nombre} | Stock: {self.stock_actual}")
+        print(f"GUARDANDO: {self.nombre} | Stock: {self.stock_actual}")
 
         # Nota: la reposición (SolicitudPresupuesto + Cotizacion) ya NO se dispara desde el
         # guardado del Producto. Se gestiona de forma unificada por la tarea periódica
@@ -409,6 +410,11 @@ class Turno(models.Model):
     monto_comision = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
     monto_original = models.DecimalField(max_digits=8, decimal_places=2, default=0, verbose_name="Monto sin descuento")
     descuento_aplicado = models.DecimalField(max_digits=8, decimal_places=2, default=0, verbose_name="Descuento aplicado")
+    saldo_a_favor = models.DecimalField(
+        max_digits=8, decimal_places=2, default=0,
+        verbose_name="Saldo a favor del cliente por canje",
+        help_text="Sobrante del pago anterior al canjear un turno reofertado."
+    )
     silla = models.ForeignKey('Silla', on_delete=models.SET_NULL, null=True, blank=True, related_name='turnos', verbose_name="Silla Asignada")
     
     def __str__(self):
@@ -544,6 +550,31 @@ class Turno(models.Model):
         if self.medio_pago_restante or self.tipo_pago == 'TOTAL':
             return 0.0
         return round(max(0, total - pagado), 2)
+
+    def obtener_saldo_a_favor(self):
+        """
+        Saldo a favor del cliente por un canje.
+        Si el campo quedó en 0 (canjes anteriores a la migración o backend viejo),
+        lo reconstruye desde el turno cancelado por 'Turno por canje'.
+        """
+        from decimal import Decimal
+
+        guardado = self.saldo_a_favor or Decimal('0.00')
+        if guardado > 0 or 'Turno obtenido por canje' not in (self.obs_cancelacion or ''):
+            return guardado
+
+        anterior = Turno.objects.filter(
+            cliente=self.cliente,
+            motivo_cancelacion='Turno por canje',
+        ).exclude(id=self.id).order_by('-fecha_creacion').first()
+        if not anterior:
+            return guardado
+
+        pagado = anterior.monto_total if anterior.tipo_pago == 'TOTAL' else anterior.monto_seña
+        return max(
+            Decimal('0.00'),
+            Decimal(str(pagado or 0)) - Decimal(str(self.monto_total or 0)),
+        )
 
     def puede_reofertar(self):
         if self.estado != 'CANCELADO': return False
@@ -943,6 +974,15 @@ class Pedido(models.Model):
         self.estado = 'CANCELADO'
         self.save()
 
+
+class Licitacion(Pedido):
+    """Vista de solo lectura para el admin: pedidos que son licitaciones."""
+    class Meta:
+        proxy = True
+        verbose_name = 'Licitación'
+        verbose_name_plural = 'Licitaciones'
+
+
 class DetallePedido(models.Model):
     pedido = models.ForeignKey(
         Pedido,
@@ -1015,7 +1055,8 @@ class ListaPrecioProveedor(models.Model):
         max_digits=5,
         decimal_places=2,
         default=30.0,
-        help_text="Porcentaje de ganancia (ej: 30 para +30%)"
+        validators=[MinValueValidator(Decimal('0.00'))],
+        help_text="Porcentaje de ganancia (0 = usar el precio del proveedor; nunca negativo)"
     )
     activo = models.BooleanField(default=True)
     fecha_creacion = models.DateTimeField(auto_now_add=True)

@@ -77,6 +77,11 @@
             </span>
           </div>
 
+          <div class="regla-info">
+            <strong>Cómo se aplica el margen:</strong> al recibir un pedido, el precio de venta se recalcula con el costo de ese proveedor.
+            Con margen mayor a 0 el precio <strong>nunca baja</strong> (para no perder ganancia). Con margen 0 se iguala al costo del proveedor.
+          </div>
+
           <div class="table-container">
             <div class="table-responsive">
               <table class="table-modern">
@@ -84,8 +89,8 @@
                   <tr>
                     <th>Producto</th>
                     <th>Precio Base</th>
-                    <th>Margen %</th>
-                    <th>Precio Sugerido</th>
+                    <th>Margen mínimo</th>
+                    <th>Se cobra al cliente</th>
                     <th>Estado</th>
                     <th>Última Actualización</th>
                     <th>Acciones</th>
@@ -108,7 +113,7 @@
                       </span>
                     </td>
                     <td class="precio-cell">
-                      <span class="precio-sugerido">${{ lista.precio_sugerido_venta }}</span>
+                      <span class="precio-sugerido">${{ lista.precio_venta_actual }}</span>
                     </td>
                     <td>
                       <span class="status-badge" :class="lista.activo ? 'status-active' : 'status-inactive'">
@@ -748,6 +753,17 @@ onMounted(() => {
 .header-icon {
   color: #60a5fa;
   filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.3));
+}
+
+.regla-info {
+  margin: 4px 20px 16px;
+  padding: 12px 16px;
+  border-radius: 10px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1e40af;
+  font-size: 0.85rem;
+  line-height: 1.5;
 }
 
 /* ============================================

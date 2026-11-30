@@ -457,6 +457,21 @@ def generar_comprobante_turno(turno, datos_emision=None):
         ]))
         elementos.append(t_resumen)
 
+    saldo_favor = float(turno.obtener_saldo_a_favor() or 0)
+    if saldo_favor > 0:
+        verde_lbl = ParagraphStyle('SL', parent=estilos['TD_Right'], textColor=colors.HexColor('#047857'))
+        verde_val = ParagraphStyle('SV', parent=estilos['DatoDerV'], textColor=colors.HexColor('#059669'))
+        t_saldo = Table([
+            [Paragraph("MONTO A FAVOR DEL CLIENTE (CANJE)", verde_lbl), Paragraph(f"${saldo_favor:,.2f}", verde_val)],
+        ], colWidths=[14 * cm, 5 * cm])
+        t_saldo.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#ecfdf5')),
+            ('TOPPADDING', (0, 0), (-1, -1), 5),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
+            ('LEFTPADDING', (0, 0), (-1, -1), 8),
+        ]))
+        elementos.append(t_saldo)
+
     elementos.append(Table([
         [Paragraph("TOTAL DEL TURNO", estilos['TD_Right']), Paragraph(f"${total_val:,.2f}", estilos['DatoDerV'])]
     ], colWidths=[14 * cm, 5 * cm]))

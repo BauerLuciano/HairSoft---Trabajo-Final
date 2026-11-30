@@ -91,12 +91,14 @@ class TurnoSerializer(serializers.ModelSerializer):
     precio_total = serializers.SerializerMethodField()
     info_descuento = serializers.SerializerMethodField()
     saldo_pendiente = serializers.SerializerMethodField()
+    saldo_a_favor = serializers.SerializerMethodField()
 
     class Meta:
         model = Turno
         fields = [
             'id', 'fecha', 'hora', 'estado', 'canal', 'tipo_pago', 'medio_pago',
             'monto_total', 'monto_seña', 'duracion_total', 'precio_total',
+            'saldo_a_favor',
             'oferta_activa', 'reembolsado', 'reembolso_estado',
             'mp_payment_id', 'mp_refund_id', 'nro_transaccion', 'motivo_cancelacion',
             'obs_cancelacion', 'cliente', 'cliente_nombre', 'cliente_apellido',
@@ -132,6 +134,9 @@ class TurnoSerializer(serializers.ModelSerializer):
     def get_saldo_pendiente(self, obj):
         # Fuente única de verdad: Turno.calcular_saldo_pendiente()
         return obj.calcular_saldo_pendiente()
+
+    def get_saldo_a_favor(self, obj):
+        return float(obj.obtener_saldo_a_favor())
 # ----------------------------------------------------------------------
 # CATEGORIAS DE PRODUCTOS
 # ----------------------------------------------------------------------
@@ -844,6 +849,12 @@ class ListaPrecioProveedorSerializer(serializers.ModelSerializer):
     proveedor_nombre = serializers.CharField(source='proveedor.nombre', read_only=True)
     producto_nombre = serializers.CharField(source='producto.nombre', read_only=True)
     producto_codigo = serializers.CharField(source='producto.codigo', read_only=True)
+    precio_venta_actual = serializers.DecimalField(
+        source='producto.precio',
+        max_digits=10,
+        decimal_places=2,
+        read_only=True
+    )
     precio_sugerido_venta = serializers.DecimalField(
         max_digits=10, 
         decimal_places=2, 

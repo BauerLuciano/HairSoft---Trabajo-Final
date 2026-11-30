@@ -825,6 +825,29 @@ def listado_productos(request):
 
 # En usuarios/views.py
 
+def disparar_alerta_stock(producto):
+    """
+    Encola la licitación por email apenas el stock queda en/bajo el mínimo.
+    La tarea ya tiene protección anti-duplicados; acá además evitamos encolar
+    innecesariamente si hay una solicitud PENDIENTE para el producto.
+    """
+    if producto.estado != 'ACTIVO':
+        return False
+    if producto.stock_minimo is None or producto.stock_actual is None:
+        return False
+    if producto.stock_actual > producto.stock_minimo:
+        return False
+
+    from .models import SolicitudPresupuesto
+    if SolicitudPresupuesto.objects.filter(producto=producto, estado='PENDIENTE').exists():
+        return False
+
+    from .tasks import procesar_alertas_stock_proveedores
+    procesar_alertas_stock_proveedores.delay(producto.id)
+    print(f"Reposición encolada para {producto.nombre} (stock {producto.stock_actual} <= mínimo {producto.stock_minimo})")
+    return True
+
+
 class ProductoListCreateAPIView(generics.ListCreateAPIView):
     queryset = Producto.objects.select_related('categoria', 'marca').prefetch_related('proveedores').all()
     serializer_class = ProductoSerializer
@@ -858,6 +881,10 @@ class ProductoRetrieveUpdateDestroyAPIView(generics.RetrieveUpdateDestroyAPIView
     queryset = Producto.objects.select_related('categoria', 'marca').prefetch_related('proveedores').all()
     serializer_class = ProductoSerializer
     permission_classes = [AllowAny]  # Temporal para testing
+
+    def perform_update(self, serializer):
+        producto = serializer.save()
+        disparar_alerta_stock(producto)
 
 @api_view(['GET'])
 def productos_mas_vendidos(request):
@@ -942,6 +969,8 @@ def ajustar_stock_manual(request, producto_id):
             usuario=request.user,
             contexto={'motivo': motivo, 'stock_anterior': stock_anterior, 'nuevo_stock': int(nuevo_stock)},
         )
+
+        disparar_alerta_stock(producto)
 
         return Response({'message': 'Stock actualizado.', 'nuevo_stock': int(nuevo_stock)}, status=200)
 
@@ -1700,6 +1729,7 @@ def listado_turnos(request):
                 'tipo_pago': getattr(t, 'tipo_pago', 'PENDIENTE'),
                 'monto_seña': float(getattr(t, 'monto_seña', 0)),
                 'monto_total': float(getattr(t, 'monto_total', 0)),
+                'saldo_a_favor': float(t.obtener_saldo_a_favor()),
                 'cliente_nombre': t.cliente.nombre,
                 'cliente_apellido': t.cliente.apellido,
                 'peluquero_nombre': t.peluquero.nombre,
@@ -4648,12 +4678,19 @@ def recibir_pedido(request, pedido_id):
                         )
                         
                         margen = lista.margen_ganancia
-                        # Calculamos: Costo * (1 + Margen/100)
-                        precio_nuevo_calculado = costo_nuevo * (1 + (margen / 100))
                         precio_actual_venta = producto.precio if producto.precio else 0
-                        
-                        # 🔥 REGLA DE ORO: Solo sube, nunca baja solo
-                        if precio_nuevo_calculado > precio_actual_venta:
+
+                        # Margen 0 = usar el precio que pasó el proveedor (caso explícito,
+                        # aunque baje). Con margen > 0 rige la regla de oro: el precio de
+                        # venta nunca baja, solo sube para mantener la ganancia.
+                        if margen == 0:
+                            precio_nuevo_calculado = costo_nuevo
+                            motivo_precio = f"Precio igual al costo del proveedor (margen 0) en Pedido #{pedido.id}"
+                        else:
+                            precio_nuevo_calculado = costo_nuevo * (1 + (margen / 100))
+                            motivo_precio = f"Aumento automático por compra en Pedido #{pedido.id}"
+
+                        if margen == 0 or precio_nuevo_calculado > precio_actual_venta:
                             # Registramos en el Historial antes de cambiar
                             HistorialPrecios.objects.create(
                                 lista_precio=lista,
@@ -4661,7 +4698,7 @@ def recibir_pedido(request, pedido_id):
                                 precio_nuevo=precio_nuevo_calculado,
                                 margen_anterior=lista.margen_ganancia,
                                 margen_nuevo=lista.margen_ganancia,
-                                motivo=f"Aumento automático por compra en Pedido #{pedido.id}"
+                                motivo=motivo_precio
                             )
                             
                             # Actualizamos el precio final de venta en el Producto
@@ -6495,11 +6532,15 @@ def aceptar_oferta_turno(request, turno_id, token):
             return Response({'error': 'No tenés una solicitud de espera válida'}, status=400)
         
         # Ejecutar canje
-        success, result = ReofertaAutomaticaService.ejecutar_canje(interesado, turno_liberado)
+        success, result, saldo_a_favor = ReofertaAutomaticaService.ejecutar_canje(interesado, turno_liberado)
         
         if success:
             logger.info(f"🎉 CANJE EXITOSO.")
-            return Response({'success': True, 'message': 'Turno canjeado con éxito'})
+            return Response({
+                'success': True,
+                'message': 'Turno canjeado con éxito',
+                'saldo_a_favor': float(saldo_a_favor or 0),
+            })
         else:
             logger.error(f"❌ Falló canje: {result}")
             return Response({'error': result}, status=400)
@@ -6916,11 +6957,19 @@ def mis_turnos(request):
                 'peluquero_nombre': f"{t.peluquero.nombre} {t.peluquero.apellido}",
                 'servicios': servicios_str,
                 'estado': t.estado,
-                'tipo_pago': t.tipo_pago,  # ✅ AGREGADO
+                # Si ya se cobró el total, es PAGO TOTAL aunque el campo haya quedado
+                # inconsistente (pagos por link/webhook que no normalizaron el tipo).
+                'tipo_pago': (
+                    'TOTAL' if t.tipo_pago == 'SENA_50'
+                    and (t.monto_total or 0) > 0
+                    and (t.monto_seña or 0) >= t.monto_total
+                    else t.tipo_pago
+                ),
                 'medio_pago': t.medio_pago,  # ✅ AGREGADO
                 'canal': t.canal,  # ✅ AGREGADO
                 'monto_total': float(t.monto_total),
                 'monto_seña': float(t.monto_seña),
+                'saldo_a_favor': float(t.obtener_saldo_a_favor()),
                 'puede_cancelar': puede_cancelar,
                 'duracion': duracion
             })
@@ -7566,16 +7615,26 @@ def aceptar_oferta_turno(request, turno_id, token):
             return Response({'error': 'Oferta no encontrada o ya fue aceptada'}, status=400)
         
         # ✅ EJECUTAR CANJE SIN REEMBOLSO (el que acepta NO recibe reembolso)
-        success, message = ReofertaAutomaticaService.ejecutar_canje(interesado, turno)
+        success, message, saldo_a_favor = ReofertaAutomaticaService.ejecutar_canje(interesado, turno)
         
         if not success:
             return Response({'error': message}, status=400)
+        
+        # El saldo puede venir del canje o reconstruirse del turno de origen
+        turno_canjeado = Turno.objects.filter(
+            cliente=interesado.cliente,
+            obs_cancelacion='Turno obtenido por canje',
+            fecha=turno.fecha,
+            hora=turno.hora,
+        ).order_by('-id').first()
+        saldo_respuesta = float(turno_canjeado.obtener_saldo_a_favor()) if turno_canjeado else float(saldo_a_favor or 0)
         
         return Response({
             'success': True,
             'message': '¡Felicidades! Turno reservado exitosamente',
             'turno_id': turno_id,
-            'cliente': interesado.cliente.nombre
+            'cliente': interesado.cliente.nombre,
+            'saldo_a_favor': saldo_respuesta,
         })
         
     except Exception as e:

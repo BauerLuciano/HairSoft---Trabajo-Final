@@ -38,6 +38,42 @@ class SillaAdmin(NoLogAdmin):
     list_editable = ('orden', 'activa')
     ordering = ('orden',)
 
+@admin.register(Turno)
+class TurnoAdmin(NoLogAdmin):
+    list_display = (
+        'id', 'fecha', 'hora', 'cliente', 'peluquero', 'estado',
+        'monto_total', 'monto_seña', 'saldo_a_favor',
+    )
+    list_filter = ('estado', 'fecha', 'canal')
+    search_fields = ('=id', 'cliente__nombre', 'cliente__apellido', 'mp_payment_id', 'codigo_transaccion')
+    readonly_fields = ('saldo_a_favor',)
+    ordering = ('-fecha', '-hora')
+
+@admin.register(Licitacion)
+class LicitacionAdmin(NoLogAdmin):
+    """Muestra las licitaciones (pedidos enviados/cotizados/confirmados/entregados)."""
+    list_display = (
+        'id', 'fecha_pedido', 'proveedor', 'estado', 'total',
+        'cantidad_productos', 'fecha_esperada_recepcion',
+    )
+    list_filter = ('estado', 'proveedor')
+    search_fields = ('=id', 'proveedor__nombre', 'detalles__producto__nombre')
+    date_hierarchy = 'fecha_pedido'
+    ordering = ('-fecha_pedido',)
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).filter(
+            estado__in=['ENVIADO', 'COTIZADO', 'CONFIRMADO', 'ENTREGADO']
+        )
+
+    @admin.display(description='Productos')
+    def cantidad_productos(self, obj):
+        return obj.detalles.count()
+
+    def has_add_permission(self, request):
+        return False
+
+
 # =========================================================
 # REGISTRO AUTOMÁTICO DEL RESTO DE MODELOS
 # =========================================================
@@ -51,8 +87,8 @@ MODELOS = [
     CategoriaServicio, CategoriaProducto, Servicio, 
     Marca, Producto, Proveedor, ListaPrecioProveedor, HistorialPrecios,
     
-    # Turnos y Ofertas
-    Turno, InteresTurnoLiberado, ConfiguracionReoferta,
+    # Turnos y Ofertas (Turno tiene admin propio arriba)
+    InteresTurnoLiberado, ConfiguracionReoferta,
     
     # Finanzas y Ventas
     Venta, DetalleVenta, MetodoPago, NotaCredito, Liquidacion,

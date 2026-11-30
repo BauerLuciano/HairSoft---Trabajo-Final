@@ -104,7 +104,7 @@
           <div class="turno-footer">
             <div class="turno-pago">
               <div class="pago-principal">
-                <div class="precio-total" v-if="turno.tipo_pago === 'TOTAL' || !turno.tipo_pago">
+                <div class="precio-total" v-if="esPagoTotal(turno)">
                   <span class="precio-simbolo">$</span>
                   <span class="precio-valor">{{ formatPrecio(turno.monto_total || 0) }}</span>
                 </div>
@@ -113,17 +113,22 @@
                   <span class="precio-valor">{{ formatPrecio(turno.monto_seña || 0) }}</span>
                 </div>
                 <div class="pago-etiquetas">
-                  <span class="precio-texto" v-if="turno.tipo_pago === 'TOTAL' || !turno.tipo_pago">Total abonado</span>
+                  <span class="precio-texto" v-if="esPagoTotal(turno)">Total abonado</span>
                   <span class="precio-texto" v-else>Seña abonada</span>
-                  <span v-if="turno.tipo_pago" :class="['pago-badge', turno.tipo_pago === 'TOTAL' ? 'pago-total' : 'pago-sena']">
-                    {{ turno.tipo_pago === 'TOTAL' ? 'Pagado' : 'Seña' }}
+                  <span v-if="turno.tipo_pago" :class="['pago-badge', esPagoTotal(turno) ? 'pago-total' : 'pago-sena']">
+                    {{ esPagoTotal(turno) ? 'Pagado' : 'Seña' }}
                   </span>
                 </div>
               </div>
 
-              <span v-if="turno.tipo_pago === 'SENA_50'" class="saldo-pendiente">
+              <span v-if="!esPagoTotal(turno) && turno.tipo_pago === 'SENA_50'" class="saldo-pendiente">
                 <span class="saldo-pendiente-label">Saldo:</span>
                 <span class="saldo-pendiente-valor">${{ formatPrecio((turno.monto_total || 0) - (turno.monto_seña || 0)) }}</span>
+              </span>
+
+              <span v-if="(turno.saldo_a_favor || 0) > 0" class="saldo-favor">
+                <span class="saldo-favor-label">Monto a devolver</span>
+                <span class="saldo-favor-valor">${{ formatPrecio(turno.saldo_a_favor) }}</span>
               </span>
             </div>
             
@@ -284,6 +289,14 @@ const formatFecha = (f) => {
 }
 
 const formatPrecio = (p) => parseFloat(p).toLocaleString('es-AR', { minimumFractionDigits: 2 })
+
+// Si lo abonado cubre el total, es pago total aunque el campo tipo_pago haya quedado desactualizado.
+const esPagoTotal = (t) => {
+  if (t.tipo_pago === 'TOTAL' || !t.tipo_pago) return true
+  const total = parseFloat(t.monto_total) || 0
+  const abonado = parseFloat(t.monto_seña) || 0
+  return total > 0 && abonado >= total
+}
 
 const estadoTexto = (estado) => {
   const map = { 'RESERVADO': 'Reservado', 'CANCELADO': 'Cancelado', 'COMPLETADO': 'Completado' }
@@ -555,8 +568,9 @@ const verDetalles = async (turno) => {
       serviciosHTML = `<tr><td colspan="3" style="padding: 15px; text-align: center; color: #94a3b8;">Sin servicios detallados</td></tr>`;
     }
 
-    const faltaPagar = t.tipo_pago === 'TOTAL' ? 0 : (parseFloat(t.monto_total) - parseFloat(t.monto_seña));
-    const montoAbonado = t.tipo_pago === 'TOTAL' ? t.monto_total : t.monto_seña;
+    const pagoTotal = esPagoTotal(t);
+    const faltaPagar = pagoTotal ? 0 : (parseFloat(t.monto_total) - parseFloat(t.monto_seña));
+    const montoAbonado = pagoTotal ? t.monto_total : t.monto_seña;
     const transactionId1 = t.codigo_transaccion || t.mp_payment_id || 'EFECTIVO';
 
     const result = await Swal.fire({
@@ -679,7 +693,7 @@ const mostrarAlertaFelicidades = async (turnoId) => {
     const t = res.data;
     
     // Lógica para diferenciar qué texto mostrar según si pagó total o seña
-    const esSena = t.tipo_pago !== 'TOTAL';
+    const esSena = !esPagoTotal(t);
     const textoPago = esSena ? 'Seña abonada (50%)' : 'Total abonado';
     const montoPagado = esSena ? (t.monto_seña || 0) : (t.monto_total || 0);
     const montoPendiente = esSena ? ((t.monto_total || 0) - (t.monto_seña || 0)) : 0;
@@ -1398,6 +1412,30 @@ watch(tabActiva, () => { pagina.value = 1 })
   font-size: 0.95rem;
   font-weight: 800;
   color: #d97706;
+}
+
+.saldo-favor {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(16, 185, 129, 0.3);
+}
+
+.saldo-favor-label {
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: #047857;
+}
+
+.saldo-favor-valor {
+  font-size: 0.95rem;
+  font-weight: 800;
+  color: #059669;
 }
 
 .turno-acciones {

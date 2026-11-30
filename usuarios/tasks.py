@@ -382,7 +382,7 @@ def procesar_reactivacion_clientes_inactivos():
                     cliente=cliente,
                     codigo=codigo,
                     descuento_porcentaje=descuento_promo,
-                    fecha_vencimiento=hoy_fecha + timedelta(days=DIAS_VALIDEZ),
+                    fecha_vencimiento=timezone.now() + timedelta(days=DIAS_VALIDEZ),
                     mensaje_sid="ENVIO_VIA_CELERY_UNIFICADO",
                     canal_envio='WHATSAPP'
                 )

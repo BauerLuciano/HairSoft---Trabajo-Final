@@ -156,6 +156,10 @@
                     <i class="bi bi-arrow-repeat me-1"></i>
                     Turno por Canje
                   </span>
+                  <span v-if="(turno.saldo_a_favor || 0) > 0" class="badge-saldo-favor">
+                    <i class="bi bi-wallet2 me-1"></i>
+                    Saldo a favor ${{ formatPrecio(turno.saldo_a_favor) }}
+                  </span>
                 </div>
               </td>
               <td>
@@ -573,19 +577,6 @@ const esTurnoConDescuento = (turno) => {
   return turno.obs_cancelacion && 
          (turno.obs_cancelacion.includes('15%') || 
           turno.obs_cancelacion.includes('Descuento'))
-}
-
-const extraerSaldoAFavor = (turno) => {
-  if (!turno.obs_cancelacion) return 0
-  const obs = turno.obs_cancelacion.toLowerCase()
-  const patron1 = /saldo\s*favor[:\s]*\$?\s*([\d,\.]+)/i
-  const patron2 = /saldo\s*a\s*favor[:\s]*\$?\s*([\d,\.]+)/i
-  let match = obs.match(patron1) || obs.match(patron2)
-  if (match && match[1]) {
-    const monto = parseFloat(match[1].replace(',', '.'))
-    return isNaN(monto) ? 0 : monto
-  }
-  return 0
 }
 
 const getDuracion = (turno) => {
@@ -1501,10 +1492,18 @@ const verDetalleTurno = async (turno) => {
 
     const totalTurno = parseFloat(turnoDetalle.monto_total) || 0;
     const totalAbonado = parseFloat(montoAbonado) || 0;
+    const saldoFavor = parseFloat(turnoDetalle.saldo_a_favor) || 0;
+    const montoReembolso = calcularMontoReembolso(turnoDetalle);
     const paidPct = totalTurno > 0 ? Math.min(100, Math.max(0, Math.round((totalAbonado / totalTurno) * 100))) : 0;
     const reembEstado = String(turnoDetalle.reembolso_estado || '').toUpperCase();
     const reembCompletado = turnoDetalle.estado === 'CANCELADO' && reembEstado === 'COMPLETADO';
     const reembPendiente = turnoDetalle.estado === 'CANCELADO' && reembEstado === 'PENDIENTE';
+    const esCanje = [turnoDetalle.motivo_cancelacion, turnoDetalle.obs_cancelacion]
+      .some((txt) => String(txt || '').toLowerCase().includes('canje'));
+    const badgeReintegro = reembCompletado ? 'Reembolso completado'
+      : reembPendiente ? 'Reintegro pendiente'
+      : esCanje ? 'Canje - No aplica reembolso'
+      : 'Sin reembolso';
 
     // Íconos SVG (los mismos que usa la app: lucide)
     const icUser = `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>`;
@@ -1665,6 +1664,18 @@ const verDetalleTurno = async (turno) => {
                 <span style="font-size: 0.68rem; font-weight: 700; color: #94a3b8;">${paidPct}% abonado</span>
                 <span style="font-size: 0.68rem; font-weight: 700; color: #94a3b8;">Total: $${formatPrecio(totalTurno)}</span>
               </div>
+
+              ${saldoFavor > 0 ? `
+                <div style="display: flex; align-items: center; gap: 12px; margin-top: 16px; background: #e0f2fe; border: 1px solid #bae6fd; border-radius: 12px; padding: 12px 14px;">
+                  <span style="width: 34px; height: 34px; border-radius: 10px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; background: #bae6fd; color: #0369a1;">${icCredit}</span>
+                  <div style="flex: 1;">
+                    <div style="font-size: 0.68rem; font-weight: 800; color: #0369a1; text-transform: uppercase; letter-spacing: 0.8px;">Monto a devolver aplicado al canje</div>
+                    <div style="font-size: 0.8rem; font-weight: 600; color: #0c4a6e; margin-top: 2px;">Sobrante del pago anterior. Queda a favor del cliente para el próximo turno.</div>
+                  </div>
+                  <span style="font-family: 'JetBrains Mono', monospace; font-size: 1.05rem; font-weight: 800; color: #0369a1; white-space: nowrap;">$${formatPrecio(saldoFavor)}</span>
+                </div>
+              ` : ''}
+
 <div style="border-top: 1px solid #e2e8f0; margin-top: 18px; padding-top: 16px; display: flex; flex-direction: column; gap: 16px;">
 
                 <div>
@@ -1699,7 +1710,7 @@ const verDetalleTurno = async (turno) => {
                 <span style="width: 34px; height: 34px; border-radius: 10px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; background: #fee2e2; color: #dc2626;">${icX}</span>
                 <span style="font-size: 0.78rem; font-weight: 800; color: #334155; text-transform: uppercase; letter-spacing: 0.8px;">Cancelación y reintegro</span>
                 <span style="flex: 1; height: 1px; background: #eef2f7;"></span>
-                <span style="font-size: 0.72rem; font-weight: 800; color: ${reembCompletado ? '#047857' : '#b45309'}; background: ${reembCompletado ? '#ecfdf5' : '#fffbeb'}; padding: 4px 12px; border-radius: 20px; text-transform: uppercase; letter-spacing: 0.4px;">${reembCompletado ? 'Reembolso completado' : 'Reintegro pendiente'}</span>
+                <span style="font-size: 0.72rem; font-weight: 800; color: ${reembCompletado ? '#047857' : '#b45309'}; background: ${reembCompletado ? '#ecfdf5' : '#fffbeb'}; padding: 4px 12px; border-radius: 20px; text-transform: uppercase; letter-spacing: 0.4px;">${badgeReintegro}</span>
               </div>
 
               <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px;">
@@ -1724,8 +1735,9 @@ const verDetalleTurno = async (turno) => {
                   </div>
                 ` : reembPendiente ? `
                   <div style="background: #fffbeb; border: 1px solid #fde68a; border-radius: 14px; padding: 15px 16px;">
-                    <div style="font-size: 0.66rem; font-weight: 800; color: #b45309; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 5px;">Reintegro pendiente</div>
-                    <div style="font-size: 0.88rem; font-weight: 700; color: #92400e; margin-top: 2px;">Aún no se registró la devolución.</div>
+                    <div style="font-size: 0.66rem; font-weight: 800; color: #b45309; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 5px;">Monto a devolver</div>
+                    <div style="font-family: 'JetBrains Mono', monospace; font-size: 1.5rem; font-weight: 800; color: #92400e; letter-spacing: -0.5px;">$${formatPrecio(montoReembolso)}</div>
+                    <div style="font-size: 0.8rem; font-weight: 600; color: #b45309; margin-top: 2px;">Aún no se registró la devolución.</div>
                     <div style="display: flex; align-items: center; gap: 8px; margin-top: 10px;">
                       <span style="width: 28px; height: 28px; border-radius: 8px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; background: #fef3c7; color: #b45309;">${icCredit}</span>
                       <span style="font-size: 0.78rem; font-weight: 600; color: #78350f; line-height: 1.4;">Usá la opción “Devolver” del turno para registrar el reintegro.</span>
@@ -1734,7 +1746,7 @@ const verDetalleTurno = async (turno) => {
                 ` : `
                   <div style="background: #f8fafc; border: 1px solid #eef2f7; border-radius: 14px; padding: 15px 16px;">
                     <div style="font-size: 0.66rem; font-weight: 800; color: #64748b; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 5px;">Reintegro</div>
-                    <div style="font-size: 0.88rem; font-weight: 700; color: #475569; margin-top: 2px;">Sin movimiento de reintegro registrado.</div>
+                    <div style="font-size: 0.88rem; font-weight: 700; color: #475569; margin-top: 2px;">${esCanje ? 'Pago transferido al turno canjeado. No corresponde devolución en efectivo; consultá el saldo a favor en el turno nuevo.' : 'Sin movimiento de reintegro registrado.'}</div>
                   </div>
                 `}
               </div>
